@@ -54,6 +54,12 @@ button.ghost{background:transparent;color:var(--accent);border:1.5px solid var(-
 <p class="sub" id="sub"></p>
 </div>
 
+<div class="card" id="srcCard" hidden>
+<h2>Point de mesure utilisé</h2>
+<p style="margin:0" id="src"></p>
+<p style="margin:8px 0 0"><a id="map" href="#" target="_blank" rel="noopener" style="color:var(--accent);font-weight:600">Voir sur la carte →</a></p>
+</div>
+
 <div class="card">
 <h2>Pression sur 48 h (24 h passées, 24 h prévues)</h2>
 <div class="fig"><svg id="chart"></svg></div>
@@ -137,6 +143,11 @@ async function load(){
     else if(diff<=-0.5){tr=`↘ En baisse (${diff.toFixed(1)} hPa en 3 h)`;col='var(--down)'}
     else{tr=`→ Stable (${diff>=0?'+':''}${diff.toFixed(1)} hPa en 3 h)`;col='var(--ink)'}
     $('trend').textContent=tr;$('trend').style.color=col;
+    const R=6371,rad=x=>x*Math.PI/180,dLa=rad(d.latitude-loc.lat),dLo=rad(d.longitude-loc.lon);
+    const km=2*R*Math.asin(Math.sqrt(Math.sin(dLa/2)**2+Math.cos(rad(loc.lat))*Math.cos(rad(d.latitude))*Math.sin(dLo/2)**2));
+    $('src').textContent=`${d.latitude.toFixed(4)}, ${d.longitude.toFixed(4)} · à ${km<1?Math.round(km*1000)+' m':km.toFixed(1)+' km'} de ${loc.name?loc.name:'ta position'} · altitude ${Math.round(d.elevation)} m. C'est le centre de la maille du modèle météo, recalé avec les stations voisines.`;
+    $('map').href=`https://www.openstreetmap.org/?mlat=${d.latitude}&mlon=${d.longitude}#map=12/${d.latitude}/${d.longitude}`;
+    $('srcCard').hidden=false;
     $('sub').textContent=`À ton altitude (${Math.round(d.elevation)} m) : ${Math.round(c.surface_pressure)} hPa · ${Math.round(c.temperature_2m)} °C · mis à jour à ${c.time.slice(11,16)}`;
   }catch(e){$('sub').textContent='';$('msg').textContent='Impossible de récupérer la pression. Vérifie ta connexion et réessaie.'}
 }
