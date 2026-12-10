@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Baromètre</title>
+<meta name="description" content="Pression atmosphérique à ta position GPS, avec sa tendance et une courbe sur 48 heures.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: calme, précis, comme un instrument
+   IDEA: le baromètre à aiguille accroché dans l'entrée
+   PICTURE: le cadran avec aiguille, puis la courbe 48 h
+   COLOUR/TYPE: laiton + bleu nuit, Fraunces pour les chiffres, Inter pour le texte
+   LAYOUT: une colonne, cadran en haut, actions en bas */
+:root{color-scheme:light dark;--bg:light-dark(#f4f1ea,#10161f);--card:light-dark(#fff,#18212d);--ink:light-dark(#1b2430,#e9e4d8);--soft:light-dark(#6a7280,#9aa3b0);--brass:#b8893b;--accent:light-dark(#1f4e79,#7fb2e5);--up:light-dark(#1d7a4a,#5cc98c);--down:light-dark(#b23a2e,#ef7d6f)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif}
+main{max-width:560px;margin:0 auto;padding:20px 16px 40px}
+h1{font:600 30px/1.1 Fraunces,Georgia,serif;margin:4px 0 2px}
+.place{color:var(--soft);margin:0 0 16px;min-height:1.5em}
+.card{background:var(--card);border-radius:18px;padding:18px;margin-bottom:14px;box-shadow:0 1px 3px #0002}
+.dial{display:block;width:100%;max-width:340px;margin:0 auto}
+.big{text-align:center;margin-top:-6px}
+.big b{font:600 clamp(40px,11vw,56px)/1 Fraunces,Georgia,serif}
+.big span{color:var(--soft);font-size:18px;margin-left:4px}
+.trend{text-align:center;font-weight:600;margin:8px 0 0;font-size:18px}
+.sub{text-align:center;color:var(--soft);font-size:14px;margin:4px 0 0}
+.fig{position:relative;height:200px}
+.fig svg{position:absolute;inset:0;width:100%;height:100%}
+h2{font-size:15px;margin:0 0 8px;color:var(--soft);font-weight:600}
+button,input{font:inherit;font-size:16px;border-radius:12px;min-height:46px}
+button{border:0;background:var(--accent);color:var(--card);padding:0 18px;font-weight:600;cursor:pointer}
+button.ghost{background:transparent;color:var(--accent);border:1.5px solid var(--accent)}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+.row input{flex:1 1 180px;border:1.5px solid var(--soft);background:var(--bg);color:var(--ink);padding:0 12px}
+.list button{display:block;width:100%;text-align:left;background:transparent;color:var(--ink);border-bottom:1px solid #8883;border-radius:0;font-weight:400}
+.msg{color:var(--down);font-size:14px;margin:8px 0 0}
+.note{color:var(--soft);font-size:13px;margin-top:18px}
+:focus-visible{outline:3px solid var(--brass);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+#needle{transition:transform 1.2s cubic-bezier(.3,1.4,.5,1);transform-origin:150px 150px}
+</style>
+</head>
+<body>
+<main>
+<h1>Baromètre</h1>
+<p class="place" id="place">Recherche de ta position…</p>
+
+<div class="card">
+<svg class="dial" viewBox="0 0 300 270" id="dial" aria-hidden="true"></svg>
+<div class="big"><b id="val">—</b><span>hPa</span></div>
+<p class="trend" id="trend"></p>
+<p class="sub" id="sub"></p>
+</div>
+
+<div class="card">
+<h2>Pression sur 48 h (24 h passées, 24 h prévues)</h2>
+<div class="fig"><svg id="chart"></svg></div>
+</div>
+
+<div class="card">
+<div class="row">
+<button id="gps">📍 Ma position</button>
+<button class="ghost" id="refresh">Actualiser</button>
+</div>
+<form class="row" id="f" style="margin-top:10px">
+<input id="q" placeholder="Ou une ville : Dijon, Beaune…" autocomplete="off">
+<button class="ghost">Chercher</button>
+</form>
+<div class="list" id="results"></div>
+<p class="msg" id="msg"></p>
+</div>
+
+<p class="note">Pression ramenée au niveau de la mer, comme sur un baromètre d'intérieur. Données : Open-Meteo (modèles météo + stations les plus proches), mises à jour toutes les 15 min environ.</p>
+</main>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const MIN=960,MAX=1050,A0=-135,A1=135;
+const ang=p=>A0+(Math.min(MAX,Math.max(MIN,p))-MIN)/(MAX-MIN)*(A1-A0);
+const pt=(a,r)=>{const t=(a-90)*Math.PI/180;return[150+r*Math.cos(t),150+r*Math.sin(t)]};
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let loc=null,series=null;
+
+function drawDial(){
+  let s=`<circle cx="150" cy="150" r="140" fill="var(--brass)"/><circle cx="150" cy="150" r="130" fill="var(--card)"/>`;
+  for(let p=MIN;p<=MAX;p+=2){const big=p%10===0,[x1,y1]=pt(ang(p),124),[x2,y2]=pt(ang(p),big?108:116);
+    s+=`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="var(--ink)" stroke-width="${big?2:1}"/>`;
+    if(big&&p%20===0){const[x,y]=pt(ang(p),96);s+=`<text x="${x}" y="${y+4}" font-size="11" text-anchor="middle" fill="var(--soft)">${p}</text>`}}
+  [["Tempête",968],["Pluie",988],["Variable",1006],["Beau temps",1024],["Très sec",1042]].forEach(([t,p])=>{
+    const[x,y]=pt(ang(p),70);s+=`<text x="${x}" y="${y+4}" font-size="12" font-family="Fraunces,serif" text-anchor="middle" fill="var(--ink)">${t}</text>`});
+  s+=`<g id="needle"><polygon points="146,150 154,150 150,38" fill="var(--down)"/><circle cx="150" cy="150" r="9" fill="var(--brass)"/></g>`;
+  $('dial').innerHTML=s;
+}
+drawDial();
+
+function setNeedle(p){$('needle').style.transform=`rotate(${ang(p)}deg)`}
+
+function drawChart(){
+  const svg=$('chart');if(!series)return;
+  const W=svg.clientWidth,H=svg.clientHeight,pad={l:40,r:10,t:10,b:24};
+  const v=series.v,n=v.length,lo=Math.floor(Math.min(...v)-2),hi=Math.ceil(Math.max(...v)+2);
+  const X=i=>pad.l+i/(n-1)*(W-pad.l-pad.r),Y=p=>pad.t+(hi-p)/(hi-lo)*(H-pad.t-pad.b);
+  const line=(a,b)=>v.slice(a,b+1).map((p,k)=>`${k?'L':'M'}${X(a+k).toFixed(1)},${Y(p).toFixed(1)}`).join('');
+  let s='';const step=Math.max(1,Math.round((hi-lo)/4));
+  for(let p=lo;p<=hi;p+=step)s+=`<line x1="${pad.l}" x2="${W-pad.r}" y1="${Y(p)}" y2="${Y(p)}" stroke="#8883"/><text x="${pad.l-6}" y="${Y(p)+4}" font-size="11" text-anchor="end" fill="var(--soft)">${p}</text>`;
+  const i=series.now;
+  s+=`<path d="${line(0,i)}" fill="none" stroke="var(--accent)" stroke-width="2.5"/>`;
+  s+=`<path d="${line(i,n-1)}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-dasharray="5 4" opacity=".7"/>`;
+  s+=`<line x1="${X(i)}" x2="${X(i)}" y1="${pad.t}" y2="${H-pad.b}" stroke="var(--brass)" stroke-width="1.5"/>`;
+  s+=`<circle cx="${X(i)}" cy="${Y(v[i])}" r="5" fill="var(--brass)"/>`;
+  s+=`<text x="${X(i)}" y="${H-6}" font-size="11" text-anchor="middle" fill="var(--soft)">maintenant</text>`;
+  if(W>420){s+=`<text x="${pad.l}" y="${H-6}" font-size="11" fill="var(--soft)">−24 h</text><text x="${W-pad.r}" y="${H-6}" font-size="11" text-anchor="end" fill="var(--soft)">+24 h</text>`}
+  svg.innerHTML=s;
+}
+const ro=new ResizeObserver(drawChart);ro.observe($('chart'));
+
+async function load(){
+  if(!loc)return;
+  $('msg').textContent='';$('sub').textContent='Chargement…';
+  try{
+    const u=`https://api.open-meteo.com/v1/forecast?latitude=${loc.lat}&longitude=${loc.lon}&current=pressure_msl,surface_pressure,temperature_2m&hourly=pressure_msl&past_days=1&forecast_days=2&timezone=auto`;
+    const d=await (await fetch(u)).json();
+    const c=d.current,p=c.pressure_msl;
+    $('val').textContent=Math.round(p);setNeedle(p);
+    const t=d.hourly.time,hv=d.hourly.pressure_msl,hourKey=c.time.slice(0,13);
+    let i=t.findIndex(x=>x.slice(0,13)===hourKey);if(i<0)i=24;
+    const a=Math.max(0,i-24),b=Math.min(t.length-1,i+24);
+    series={v:hv.slice(a,b+1),now:i-a};drawChart();
+    const diff=p-hv[Math.max(0,i-3)];
+    let tr,col;
+    if(diff>=1.6){tr=`↑ En hausse nette (+${diff.toFixed(1)} hPa en 3 h)`;col='var(--up)'}
+    else if(diff>=0.5){tr=`↗ En hausse (+${diff.toFixed(1)} hPa en 3 h)`;col='var(--up)'}
+    else if(diff<=-1.6){tr=`↓ En baisse nette (${diff.toFixed(1)} hPa en 3 h)`;col='var(--down)'}
+    else if(diff<=-0.5){tr=`↘ En baisse (${diff.toFixed(1)} hPa en 3 h)`;col='var(--down)'}
+    else{tr=`→ Stable (${diff>=0?'+':''}${diff.toFixed(1)} hPa en 3 h)`;col='var(--ink)'}
+    $('trend').textContent=tr;$('trend').style.color=col;
+    $('sub').textContent=`À ton altitude (${Math.round(d.elevation)} m) : ${Math.round(c.surface_pressure)} hPa · ${Math.round(c.temperature_2m)} °C · mis à jour à ${c.time.slice(11,16)}`;
+  }catch(e){$('sub').textContent='';$('msg').textContent='Impossible de récupérer la pression. Vérifie ta connexion et réessaie.'}
+}
+
+async function nameOf(lat,lon){
+  try{const r=await (await fetch(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=fr`)).json();
+    return r.city||r.locality||''}catch(e){return ''}
+}
+
+function useLoc(l){
+  loc=l;try{localStorage.setItem('baro-loc',JSON.stringify(l))}catch(e){}
+  $('place').textContent=(l.name||'Ta position')+` · ${l.lat.toFixed(3)}, ${l.lon.toFixed(3)}`;
+  load();
+}
+
+function gps(){
+  if(!navigator.geolocation){$('msg').textContent='Ton navigateur ne donne pas la position. Cherche une ville ci-dessus.';return}
+  $('place').textContent='Recherche de ta position…';
+  navigator.geolocation.getCurrentPosition(async pos=>{
+    const l={lat:pos.coords.latitude,lon:pos.coords.longitude};useLoc(l);
+    const n=await nameOf(l.lat,l.lon);if(n&&loc===l){l.name=n;useLoc(l)}
+  },()=>{$('place').textContent=loc?$('place').textContent:'Position non disponible';
+    $('msg').textContent='Position refusée ou indisponible. Autorise la localisation, ou cherche une ville.'},
+  {enableHighAccuracy:true,timeout:15000,maximumAge:300000});
+}
+
+$('gps').addEventListener('click',gps);
+$('refresh').addEventListener('click',load);
+$('f').addEventListener('submit',async e=>{
+  e.preventDefault();const q=$('q').value.trim();if(!q)return;
+  $('results').innerHTML='';$('msg').textContent='';
+  try{const r=await (await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=5&language=fr`)).json();
+    if(!r.results){$('msg').textContent='Aucune ville trouvée.';return}
+    $('results').innerHTML=r.results.map((c,k)=>`<button type="button" data-k="${k}">${esc(c.name)}<small style="color:var(--soft)"> · ${esc(c.admin2||c.admin1||'')} ${esc(c.country_code||'')}</small></button>`).join('');
+    $('results').querySelectorAll('button').forEach(b=>b.addEventListener('click',()=>{
+      const c=r.results[b.dataset.k];$('results').innerHTML='';$('q').value='';
+      useLoc({lat:c.latitude,lon:c.longitude,name:c.name})}));
+  }catch(e){$('msg').textContent='Recherche impossible pour le moment.'}
+});
+
+let saved=null;try{saved=JSON.parse(localStorage.getItem('baro-loc'))}catch(e){}
+if(saved){useLoc(saved)}
+gps();
+setInterval(load,15*60*1000);
+}
+</script>
+</body>
+</html>
