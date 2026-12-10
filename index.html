@@ -26,7 +26,12 @@ h1{font:600 30px/1.1 Fraunces,Georgia,serif;margin:4px 0 2px}
 .big span{color:var(--soft);font-size:18px;margin-left:4px}
 .trend{text-align:center;font-weight:600;margin:8px 0 0;font-size:18px}
 .sub{text-align:center;color:var(--soft);font-size:14px;margin:4px 0 0}
-.fig{position:relative;height:200px}
+.fig{position:relative;height:220px;touch-action:pan-y;cursor:crosshair}
+.seg{display:flex;gap:6px;margin-bottom:10px}
+.seg button{flex:1;background:transparent;color:var(--accent);border:1.5px solid var(--accent);min-height:40px;padding:0 8px}
+.seg button.on{background:var(--accent);color:var(--card)}
+.read{margin:0 0 6px;font-weight:600;min-height:1.5em;font-variant-numeric:tabular-nums}
+.dial text{paint-order:stroke;stroke:var(--card);stroke-width:4px;stroke-linejoin:round}
 .fig svg{position:absolute;inset:0;width:100%;height:100%}
 h2{font-size:15px;margin:0 0 8px;color:var(--soft);font-weight:600}
 button,input{font:inherit;font-size:16px;border-radius:12px;min-height:46px}
@@ -61,8 +66,14 @@ button.ghost{background:transparent;color:var(--accent);border:1.5px solid var(-
 </div>
 
 <div class="card">
-<h2>Pression sur 48 h (24 h passées, 24 h prévues)</h2>
-<div class="fig"><svg id="chart"></svg></div>
+<h2>Évolution de la pression</h2>
+<div class="seg" id="seg">
+<button type="button" data-h="24" class="on">24 h</button>
+<button type="button" data-h="72">3 jours</button>
+<button type="button" data-h="168">7 jours</button>
+</div>
+<p class="read" id="read">Fais glisser ton doigt sur la courbe</p>
+<div class="fig" id="fig"><svg id="chart"></svg></div>
 </div>
 
 <div class="card">
@@ -88,53 +99,74 @@ const MIN=960,MAX=1050,A0=-135,A1=135;
 const ang=p=>A0+(Math.min(MAX,Math.max(MIN,p))-MIN)/(MAX-MIN)*(A1-A0);
 const pt=(a,r)=>{const t=(a-90)*Math.PI/180;return[150+r*Math.cos(t),150+r*Math.sin(t)]};
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let loc=null,series=null;
+let loc=null;
 
 function drawDial(){
   let s=`<circle cx="150" cy="150" r="140" fill="var(--brass)"/><circle cx="150" cy="150" r="130" fill="var(--card)"/>`;
   for(let p=MIN;p<=MAX;p+=2){const big=p%10===0,[x1,y1]=pt(ang(p),124),[x2,y2]=pt(ang(p),big?108:116);
     s+=`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="var(--ink)" stroke-width="${big?2:1}"/>`;
     if(big&&p%20===0){const[x,y]=pt(ang(p),96);s+=`<text x="${x}" y="${y+4}" font-size="11" text-anchor="middle" fill="var(--soft)">${p}</text>`}}
-  [["Tempête",968],["Pluie",988],["Variable",1006],["Beau temps",1024],["Très sec",1042]].forEach(([t,p])=>{
-    const[x,y]=pt(ang(p),70);s+=`<text x="${x}" y="${y+4}" font-size="12" font-family="Fraunces,serif" text-anchor="middle" fill="var(--ink)">${t}</text>`});
   s+=`<g id="needle"><polygon points="146,150 154,150 150,38" fill="var(--down)"/><circle cx="150" cy="150" r="9" fill="var(--brass)"/></g>`;
+  [["Tempête",966],["Pluie",986],["Variable",1005],["Beau temps",1024],["Très sec",1044]].forEach(([t,p])=>{
+    const[x,y]=pt(ang(p),62);s+=`<text x="${x}" y="${y+4}" font-size="11.5" font-family="Fraunces,serif" text-anchor="middle" fill="var(--ink)">${t}</text>`});
   $('dial').innerHTML=s;
 }
 drawDial();
 
 function setNeedle(p){$('needle').style.transform=`rotate(${ang(p)}deg)`}
 
+let full=null,ahead=24,sel=null,geo=null;
+const tparse=x=>new Date(+x.slice(0,4),+x.slice(5,7)-1,+x.slice(8,10),+x.slice(11,13));
+const fmt=d=>d.toLocaleDateString('fr-FR',{weekday:'short',day:'numeric',month:'short'})+' à '+d.getHours()+' h';
 function drawChart(){
-  const svg=$('chart');if(!series)return;
-  const W=svg.clientWidth,H=svg.clientHeight,pad={l:40,r:10,t:10,b:24};
-  const v=series.v,n=v.length,lo=Math.floor(Math.min(...v)-2),hi=Math.ceil(Math.max(...v)+2);
-  const X=i=>pad.l+i/(n-1)*(W-pad.l-pad.r),Y=p=>pad.t+(hi-p)/(hi-lo)*(H-pad.t-pad.b);
-  const line=(a,b)=>v.slice(a,b+1).map((p,k)=>`${k?'L':'M'}${X(a+k).toFixed(1)},${Y(p).toFixed(1)}`).join('');
+  const svg=$('chart');if(!full)return;
+  const W=svg.clientWidth,H=svg.clientHeight,pad={l:40,r:12,t:10,b:24};
+  const a=Math.max(0,full.now-24),b=Math.min(full.v.length-1,full.now+ahead);
+  const v=full.v.slice(a,b+1),n=v.length,i=full.now-a;
+  const lo=Math.floor(Math.min(...v)-2),hi=Math.ceil(Math.max(...v)+2);
+  const X=k=>pad.l+k/(n-1)*(W-pad.l-pad.r),Y=p=>pad.t+(hi-p)/(hi-lo)*(H-pad.t-pad.b);
+  const line=(s0,s1)=>v.slice(s0,s1+1).map((p,k)=>`${k?'L':'M'}${X(s0+k).toFixed(1)},${Y(p).toFixed(1)}`).join('');
   let s='';const step=Math.max(1,Math.round((hi-lo)/4));
   for(let p=lo;p<=hi;p+=step)s+=`<line x1="${pad.l}" x2="${W-pad.r}" y1="${Y(p)}" y2="${Y(p)}" stroke="#8883"/><text x="${pad.l-6}" y="${Y(p)+4}" font-size="11" text-anchor="end" fill="var(--soft)">${p}</text>`;
-  const i=series.now;
+  let last=-99;
+  for(let k=0;k<n;k++){if(full.t[a+k].slice(11,13)!=='00')continue;const x=X(k);
+    s+=`<line x1="${x}" x2="${x}" y1="${pad.t}" y2="${H-pad.b}" stroke="#8882"/>`;
+    if(x-last>44&&x<W-20){s+=`<text x="${x+3}" y="${H-6}" font-size="11" fill="var(--soft)">${tparse(full.t[a+k]).toLocaleDateString('fr-FR',{weekday:'short',day:'numeric'})}</text>`;last=x}}
   s+=`<path d="${line(0,i)}" fill="none" stroke="var(--accent)" stroke-width="2.5"/>`;
-  s+=`<path d="${line(i,n-1)}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-dasharray="5 4" opacity=".7"/>`;
+  s+=`<path d="${line(i,n-1)}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-dasharray="5 4" opacity=".75"/>`;
   s+=`<line x1="${X(i)}" x2="${X(i)}" y1="${pad.t}" y2="${H-pad.b}" stroke="var(--brass)" stroke-width="1.5"/>`;
   s+=`<circle cx="${X(i)}" cy="${Y(v[i])}" r="5" fill="var(--brass)"/>`;
-  s+=`<text x="${X(i)}" y="${H-6}" font-size="11" text-anchor="middle" fill="var(--soft)">maintenant</text>`;
-  if(W>420){s+=`<text x="${pad.l}" y="${H-6}" font-size="11" fill="var(--soft)">−24 h</text><text x="${W-pad.r}" y="${H-6}" font-size="11" text-anchor="end" fill="var(--soft)">+24 h</text>`}
+  if(sel!==null&&sel>=a&&sel<=b){const k=sel-a;
+    s+=`<line x1="${X(k)}" x2="${X(k)}" y1="${pad.t}" y2="${H-pad.b}" stroke="var(--ink)" stroke-width="1"/><circle cx="${X(k)}" cy="${Y(v[k])}" r="6" fill="var(--card)" stroke="var(--ink)" stroke-width="2"/>`}
   svg.innerHTML=s;
+  geo={a,n,x0:pad.l,w:W-pad.l-pad.r};
+}
+function showRead(){
+  if(!full)return;const k=sel??full.now,p=full.v[k],dp=p-full.v[full.now];
+  $('read').textContent=k===full.now?`Maintenant : ${Math.round(p)} hPa`:`${fmt(tparse(full.t[k]))} : ${Math.round(p)} hPa (${dp>=0?'+':''}${dp.toFixed(1)} par rapport à maintenant)`;
 }
 const ro=new ResizeObserver(drawChart);ro.observe($('chart'));
+const fig=$('fig');
+function pick(e){if(!geo)return;const r=fig.getBoundingClientRect();
+  let k=Math.round((e.clientX-r.left-geo.x0)/geo.w*(geo.n-1));k=Math.max(0,Math.min(geo.n-1,k));
+  sel=geo.a+k;drawChart();showRead()}
+fig.addEventListener('pointerdown',e=>{try{fig.setPointerCapture(e.pointerId)}catch(_){}pick(e)});
+fig.addEventListener('pointermove',e=>{if(e.buttons||e.pointerType==='mouse')pick(e)});
+$('seg').querySelectorAll('button').forEach(btn=>btn.addEventListener('click',()=>{
+  ahead=+btn.dataset.h;$('seg').querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===btn));
+  if(sel!==null&&sel>full.now+ahead)sel=null;drawChart();showRead()}));
 
 async function load(){
   if(!loc)return;
   $('msg').textContent='';$('sub').textContent='Chargement…';
   try{
-    const u=`https://api.open-meteo.com/v1/forecast?latitude=${loc.lat}&longitude=${loc.lon}&current=pressure_msl,surface_pressure,temperature_2m&hourly=pressure_msl&past_days=1&forecast_days=2&timezone=auto`;
+    const u=`https://api.open-meteo.com/v1/forecast?latitude=${loc.lat}&longitude=${loc.lon}&current=pressure_msl,surface_pressure,temperature_2m&hourly=pressure_msl&past_days=1&forecast_days=8&timezone=auto`;
     const d=await (await fetch(u)).json();
     const c=d.current,p=c.pressure_msl;
     $('val').textContent=Math.round(p);setNeedle(p);
     const t=d.hourly.time,hv=d.hourly.pressure_msl,hourKey=c.time.slice(0,13);
     let i=t.findIndex(x=>x.slice(0,13)===hourKey);if(i<0)i=24;
-    const a=Math.max(0,i-24),b=Math.min(t.length-1,i+24);
-    series={v:hv.slice(a,b+1),now:i-a};drawChart();
+    full={t,v:hv,now:i};sel=null;drawChart();showRead();
     const diff=p-hv[Math.max(0,i-3)];
     let tr,col;
     if(diff>=1.6){tr=`↑ En hausse nette (+${diff.toFixed(1)} hPa en 3 h)`;col='var(--up)'}
